@@ -6,7 +6,7 @@ use std::process::Command;
 
 use crate::credential::Credential;
 use crate::error::{Error, Result};
-use crate::git::{Git, Worktree};
+use crate::git::{self, Git, Worktree};
 use crate::paths;
 use crate::proc::Stop;
 use crate::runner::{Need, Request, Runner};
@@ -115,6 +115,32 @@ impl Slot {
         Ok(ended)
     }
 
+    /// Merge remote branch `name` into worktree head, left open for next commit. Clean
+    /// tree first: failure with no merge in flight is git failing. Inner `Err`: row fault.
+    pub fn merge_open(&self, name: &str) -> Result<std::result::Result<(), &'static str>> {
+        let (repo, tree) = self.owner()?.ok_or_else(|| self.absent())?;
+        let Some(rev) = repo.commit_of(&git::remote_branch(name))? else {
+            return Ok(Err("field `merge` must name a branch the remote holds"));
+        };
+        if !repo.shares_history(&tree.head()?, &rev)? {
+            return Ok(Err(
+                "field `merge` must name a branch that shares history with the row",
+            ));
+        }
+        if !tree.clean()? {
+            return Ok(Err(
+                "a `merge` step must open the row or follow a commit step: the worktree holds uncommitted changes",
+            ));
+        }
+        if let Err(why) = tree.merge_open(&rev) {
+            if !tree.merging()? {
+                return Err(why);
+            }
+        }
+        self.runner.handoff(self.index, &tree)?;
+        Ok(Ok(()))
+    }
+
     pub fn head(&self) -> Result<String> {
         self.tree()?.head()
     }
@@ -171,13 +197,17 @@ impl Slot {
 
     /// Worktree git of the standing worktree. Errors when none stands.
     fn tree(&self) -> Result<Worktree> {
-        self.owner()?.map(|(_, tree)| tree).ok_or_else(|| {
-            Error::Failed(format!(
-                "slot {}: worktree {} must stand",
-                self.index,
-                self.path.display()
-            ))
-        })
+        self.owner()?
+            .map(|(_, tree)| tree)
+            .ok_or_else(|| self.absent())
+    }
+
+    fn absent(&self) -> Error {
+        Error::Failed(format!(
+            "slot {}: worktree {} must stand",
+            self.index,
+            self.path.display()
+        ))
     }
 
     /// Bare repo that registers the worktree, and the worktree git. Read from the

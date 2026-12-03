@@ -17,3 +17,8 @@
       steps:
         - "Read bench/out.txt. Audit the retriever swap. Fix every gap."
         - commit:
+    - id: merge-main
+      steps:
+        - merge: main    # the host merges main, left open
+        - "Resolve each conflict of the merge of main."
+        - commit:        # closes the merge: two parents

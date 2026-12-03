@@ -81,6 +81,7 @@ fn slot_set_follows_host_file_live() {
     drops_the_file_when_the_track_moves(&swarm);
     stops_before_the_publish_push(&swarm);
     stops_before_the_to_push(&swarm);
+    merges_a_branch_in_a_row(&swarm);
     let creates = swarm
         .lines()
         .iter()
@@ -572,6 +573,35 @@ fn publishes_next_file(swarm: &Swarm) {
 
     swarm.track("track/q", &seed("feat/q", "feat/other", ":", "commit: a"));
     swarm.refused("q", "feat/q", &swarm.head());
+}
+
+/// `merge` step opens conflicted merge, prompt step resolves it, commit step closes it:
+/// row commit holds merged branch tip as second parent.
+fn merges_a_branch_in_a_row(swarm: &Swarm) {
+    let from = swarm.mark();
+    swarm.git(&["fetch", "--quiet", "origin"]);
+    swarm.git(&[
+        "checkout",
+        "--quiet",
+        "--force",
+        "-B",
+        "w-theirs",
+        "origin/feat/a",
+    ]);
+    swarm.commit_here("conflict.txt", "theirs\n", "w: theirs", "w-theirs");
+    let theirs = swarm.head();
+    swarm.track("track/w", &merging());
+    swarm.wait(&format!("push row={} ", label("w/merging")), from);
+    let parents = swarm.on_remote(&["log", "-1", "--format=%P", "feat/w^2"]);
+    assert_eq!(
+        parents.split_whitespace().nth(1),
+        Some(theirs.as_str()),
+        "row commit must hold the merged branch tip as second parent"
+    );
+    assert_eq!(
+        swarm.on_remote(&["show", "feat/w:conflict.txt"]),
+        "resolved\n"
+    );
 }
 
 /// Hook kills the worker in the row commit, before the land ref: the track stays, and
@@ -1119,6 +1149,8 @@ agents:
     exec: \"false\"
   stub:
     exec: sh -c 'for file in next-*.yaml; do echo broken > $file; done; echo plan' stub
+  resolver:
+    exec: sh -c 'echo resolved > conflict.txt && echo resolved' resolver
 commit: Reply with the message.
 merge:
   - run: echo resolved > conflict.txt
@@ -1157,6 +1189,11 @@ fn clashing() -> String {
         })
         .collect();
     format!("from: main\nto: feat/m\nrows:\n{rows}")
+}
+
+/// One row: commits its own `conflict.txt`, merges `w-theirs`, which adds another.
+fn merging() -> String {
+    "from: feat/a\nto: feat/w\nrows:\n  - id: merging\n    agent: resolver\n    steps:\n      - run: echo ours > conflict.txt\n      - commit: \"w: ours\"\n      - merge: w-theirs\n      - Resolve each conflict.\n      - commit: \"w: merge w-theirs\"\n".to_string()
 }
 
 fn track(from: &str, to: &str, priority: i32, rows: &[&str]) -> String {

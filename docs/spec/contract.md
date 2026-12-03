@@ -57,8 +57,11 @@ Step kinds:
 | run | `run: <text>` | `sh -c <text>` in the slot, worktree as working dir |
 | agent commit | `commit:` with no value | `commit` prompt of `scswarm.yaml` in the row session; host commits with the reply |
 | literal commit | `commit: <text>` | host commits with the text; no agent call |
+| merge | `merge: <branch>` | host merges the remote branch into the worktree, `--no-ff --no-commit`; no agent call |
 
-- The agent session spans the whole row. `run` and literal commit steps leave it open.
+- The agent session spans the whole row. `run`, literal commit and merge steps leave it open.
+- A merge step leaves the merge open, conflicted or not. Later steps resolve conflicts in the files. The next commit step closes it: the commit holds the branch tip as second parent, so a later merge of that branch meets no old conflict. Already merged: no merge opens, and the commit holds one parent.
+- A merge step spends the row when the remote holds no such branch, when the branch shares no history with the row, or when the worktree holds uncommitted changes: put it first in the row or after a commit step. A merge that fails with no `MERGE_HEAD` on a clean worktree is git failing. A `merge` step takes no policy field, and none stands in `scswarm.yaml` `merge`.
 - Steps join through the worktree alone: a `run` step writes files, a later step reads them. No output passes into a prompt.
 - `run` text goes to the shell as typed. No substitution.
 - Policy fields, on prompt, run and agent commit steps:
@@ -85,6 +88,7 @@ Step kinds:
   - unknown `agent`
   - empty `steps`, or a last step that is not a commit
   - a step with no kind key or two, blank text, unknown field, a field its kind does not take
+  - a `merge` value git refuses as a branch
   - `tries` or `timeout` of 0, or a resolved `wait` above the resolved `wait_max`
   - blank `publish`, a value with `/`, or equal to `.`, `..` or `.git` in any letter case: a deeper path can pass through a symlink directory to a host file, and the host deletes this file
 - Step errors name the step number and field: ``track `laser` SWARM.yaml row `rag-04-retriever`: field `steps` step 4: field `timeout` must be seconds, 1 or more, or stay absent``.
@@ -222,7 +226,7 @@ merge:
 - `agents.*.resume`: arguments added from second turn on. `{session}` = id from first reply. Absent = every prompt opens a new session.
 - `commit`: prompt of every agent commit step. Asks for the commit message; the host commits with the reply. Required, non-empty.
 - `defaults`: policy per step kind, keys `prompt` and `run`, fields as on a step. `continue_on_error` sits under `run` alone. Checked at parse: an error names the field, for example `defaults.prompt.tries`.
-- `merge`: steps run in the row session, in the conflicted worktree, when the merge of the row into the `to` tip conflicts. Same kinds and rules as row steps: last step a commit. `{parent}` = the `to` branch, `{id}` = row id, filled into prompt steps alone, in one pass so filled text never reads as a template. Absent = no try, the row fails. The first commit closes the merge.
+- `merge`: steps run in the row session, in the conflicted worktree, when the merge of the row into the `to` tip conflicts. Same kinds and rules as row steps, a `merge` step aside: last step a commit. `{parent}` = the `to` branch, `{id}` = row id, filled into prompt steps alone, in one pass so filled text never reads as a template. Absent = no try, the row fails. The first commit closes the merge.
 
 ## Git
 
@@ -371,7 +375,7 @@ setpriv --reuid <u> --regid <g> --clear-groups --no-new-privs \
 
 ### Git in the slot
 
-Git in the slot is read-only: the index sits under the bare repo, bound ro under `podman`, owned by the `serve` user under `namespace`. `git status`, `git log`, `git diff` work. `git add`, `git mv`, `git commit`, `git checkout` fail with `Read-only file system` under `podman`, `Permission denied` under `namespace`. Host stages every change with `add --all` at each commit step, so a plain `mv` lands. Project prompts and command files must not ask the agent for a git write.
+Git in the slot is read-only: the index sits under the bare repo, bound ro under `podman`, owned by the `serve` user under `namespace`. `git status`, `git log`, `git diff` work. `git add`, `git mv`, `git commit`, `git checkout` fail with `Read-only file system` under `podman`, `Permission denied` under `namespace`. Host stages every change with `add --all` at each commit step, so a plain `mv` lands. `git merge` in a `run` step fails before it writes `MERGE_HEAD`, and `|| true` hides that: the commit then holds the content with one parent. Merge a branch with a `merge` step. Project prompts and command files must not ask the agent for a git write.
 
 ## Limits
 
@@ -391,7 +395,8 @@ Git in the slot is read-only: the index sits under the bare repo, bound ro under
 - A pulled image name is not pulled again. A new push under the same tag needs `podman pull`.
 - `merged` misses squash and rebase merges: they write new commits, so the land commit is never an ancestor of `from`.
 - `reset` after a push leaves the old commits on `to`. The tool never rewrites `to`. A human reverts the row's merge commit there, `git revert -m 1`.
-- `to` takes no `from` commit made after `to` starts. A human merges `from` into `to`.
+- `to` takes no `from` commit made after `to` starts. A row with `merge: <from>` merges it, or a human does.
+- A merge step reads the branch at the last fetch, so a replay can merge a newer tip than the failed attempt. Fail refs hold the track and `to` tips alone: a failed row waits for one of them to move, and a move of the merged branch alone retries nothing.
 - Land refs and fail refs reach the remote on the next `serve` cycle. While `serve` is down, a clone reads a row a live worker pushed as queued.
 - A push refused as behind merges again onto the new tip from scratch: a conflict runs the `merge` steps again.
 - Repair merges a row dropped from `to` by a force-push again. To drop a row, delete it from the track file, or revert it on `to`.
@@ -440,7 +445,7 @@ Git in the slot is read-only: the index sits under the bare repo, bound ro under
 - Locks need a local filesystem. `~/swarm` on NFS breaks flock.
 - A slot worktree whose bare repo is gone drops at its next row, with no prune: git finds no repo to prune.
 - A hung worker holds its slot until killed. Step `timeout` bounds a try; a hang outside a step, for example in git, has no bound.
-- The merge check reads `MERGE_HEAD`. An agent that commits conflict markers passes it.
+- The merge check reads `MERGE_HEAD`. An agent that commits conflict markers passes it. A commit step after a row `merge` step stages conflict markers the steps left, with no check.
 - Slot pick is the lowest idle index, so a chained row can land on a cold build cache, and a slot switches project whenever the next row asks. Each switch drops the worktree and makes a container.
 - One swarm per unix user. Shell access to that user reaches every project: bare repos, transcripts, credential files.
 - `devices` and the network reach every project's containers. GPU memory can leak between processes, for example LeftoverLocals, CVE-2023-4969.

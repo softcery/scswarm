@@ -14,6 +14,10 @@
   - The tool writes a track through `publish` alone. Total spend across rows
     then has no bound.
   - The last step of a row is a commit.
+  - `merge: <branch>` merges the remote branch, left open: the steps after it
+    resolve any conflict, the next commit closes it with two parents. It
+    must open the row or follow a commit. `git merge` in a `run` step fails:
+    git in the slot is read-only.
   - Steps of a row share one worktree and one agent session.
   - `after` names rows of the same track. For another track's output, set
     `from` to that track's `to`.

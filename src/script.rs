@@ -165,6 +165,29 @@ impl<'a> Session<'a> {
                 }
             }
             Step::Commit { message } => self.commit(number, message, pass),
+            Step::Merge { branch } => self.merge(number, branch, pass),
+        }
+    }
+
+    /// Open the merge of `branch` for the next commit step to close.
+    fn merge(&self, number: usize, branch: &str, pass: Pass) -> Result<Outcome<Option<String>>> {
+        let entry = Entry {
+            merge: Some(branch.to_string()),
+            ..Entry::new(number)
+        };
+        match self.slot.merge_open(branch)? {
+            Ok(()) => {
+                pass.transcript.append(&entry)?;
+                Ok(Outcome::Done(None))
+            }
+            Err(why) => {
+                let why = format!("step {number}: {why}");
+                pass.transcript.append(&Entry {
+                    fault: Some(why.clone()),
+                    ..entry
+                })?;
+                Ok(Outcome::Spent(why))
+            }
         }
     }
 

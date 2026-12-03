@@ -74,6 +74,8 @@ Run: `sh -c <text>` through the runner. Track text, trusted as the team's own; a
 
 Literal commit: host commit, no exec.
 
+Merge: host `git merge --no-ff --no-commit` of the remote-tracking branch, no exec, then the handoff. The merge stays open through the steps after it; the next commit closes it with two parents. Git in the slot is read-only, so a `git merge` in a `run` step writes no `MERGE_HEAD`.
+
 Row with `publish`: check before the last step, message, drop the file, host commit, then the land ref, the push and the merge. Order in [the contract](../spec/contract.md#publish).
 
 Each try: capture with deadline, judge, record, reset slot. The reset runs when capture breaks too. Fails on non-zero exit, signal, `timeout`, blank commit reply, or no session id from an agent with `resume`. Next try after `wait`, doubling to `wait_max`. Each try and each commit appends one line to `~/swarm/log/<project>/<track>/<id>/run.jsonl`, or `merge.jsonl` for the merge into `to`. Chokepoint: `transcript::Transcript`.
@@ -115,7 +117,7 @@ Steps join through the worktree alone: no step output reaches a prompt, so promp
 - A failed row retries on every push to its `to`, its siblings' included.
 - A merge session after a crash or a repair opens a new agent session.
 - Kept refs reach the remote on the next `serve` cycle. While `serve` is down, a clone reads a pushed row as queued.
-- `to` takes no `from` commit made after it starts. A human merges `from` into `to`.
+- `to` takes no `from` commit made after it starts. A row with a `merge` step of `from` merges it, or a human does.
 - "Spend is bounded" holds per row alone. A publisher that keeps publishing runs until usage ends.
 - A failed row stops a publishing run, by design. Nothing alerts on a stop or an end.
 - A usage limit, 429, fails rows ([issue 6 of softcery/scswarm](https://github.com/softcery/scswarm/issues/6)). An unattended run needs that fix first.

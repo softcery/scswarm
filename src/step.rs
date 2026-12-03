@@ -5,6 +5,8 @@ use std::time::Duration;
 use serde::de::{self, value::MapAccessDeserializer, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
+use crate::git::{valid_ref, REF_RULE};
+
 /// Tool defaults, last of three layers: step field, then `defaults`, then these.
 /// Every agent try spends budget; a script gives the same result twice.
 const PROMPT_TRIES: usize = 3;
@@ -13,7 +15,7 @@ const WAIT: u64 = 1;
 const WAIT_MAX: u64 = 60;
 
 /// Keys that name a step kind, in the order errors list them.
-const KEYS: [&str; 3] = ["prompt", "run", "commit"];
+const KEYS: [&str; 4] = ["prompt", "run", "commit", "merge"];
 
 /// One step of a session, settled: every policy field resolved.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +33,9 @@ pub enum Step {
     AgentCommit { policy: Policy },
     /// Host commits with message as written.
     Commit { message: String },
+    /// Host merges remote branch into worktree, left open. Next commit closes it,
+    /// branch tip second parent.
+    Merge { branch: String },
 }
 
 /// Settled step list: one step or more, the last a commit. `settle` alone builds it.
@@ -100,6 +105,8 @@ struct Fields {
     /// No value: the agent writes the message.
     #[serde(default, deserialize_with = "present")]
     commit: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    merge: Option<Option<String>>,
     #[serde(flatten)]
     tuning: Tuning,
 }
@@ -162,12 +169,12 @@ impl Fields {
             self.tuning.check(kind, "")?;
             self.tuning.over(defaults.of(kind)).policy(kind)
         };
-        match (&self.prompt, &self.run, &self.commit) {
-            (Some(text), None, None) => Ok(Step::Prompt {
+        match (&self.prompt, &self.run, &self.commit, &self.merge) {
+            (Some(text), None, None, None) => Ok(Step::Prompt {
                 text: filled("prompt", text)?,
                 policy: policy(Kind::Prompt)?,
             }),
-            (None, Some(command), None) => Ok(Step::Run {
+            (None, Some(command), None, None) => Ok(Step::Run {
                 command: filled("run", command)?,
                 policy: policy(Kind::Run)?,
                 continue_on_error: self
@@ -176,23 +183,33 @@ impl Fields {
                     .continue_on_error
                     .unwrap_or(false),
             }),
-            (None, None, Some(None)) => Ok(Step::AgentCommit {
+            (None, None, Some(None), None) => Ok(Step::AgentCommit {
                 policy: policy(Kind::Prompt)?,
             }),
-            (None, None, Some(Some(message))) if message.trim().is_empty() => Err(
+            (None, None, Some(Some(message)), None) if message.trim().is_empty() => Err(
                 "field `commit` must hold the message, or no value for the agent to write it"
                     .to_string(),
             ),
-            (None, None, Some(Some(message))) if self.tuning == Tuning::default() => {
+            (None, None, Some(Some(message)), None) if self.tuning == Tuning::default() => {
                 Ok(Step::Commit {
                     message: message.trim().to_string(),
                 })
             }
-            (None, None, Some(Some(_))) => {
+            (None, None, Some(Some(_)), None) => {
                 Err("a `commit` step with a message must hold no policy field".to_string())
             }
+            (None, None, None, Some(_)) if self.tuning != Tuning::default() => {
+                Err("a `merge` step must hold no policy field".to_string())
+            }
+            (None, None, None, Some(branch)) => {
+                let branch = filled("merge", branch)?;
+                match valid_ref(&branch) {
+                    true => Ok(Step::Merge { branch }),
+                    false => Err(format!("field `merge` must name a branch: {REF_RULE}")),
+                }
+            }
             _ => Err(format!(
-                "must hold exactly one of the keys `prompt`, `run`, `commit`, holds {}",
+                "must hold exactly one of the keys `prompt`, `run`, `commit`, `merge`, holds {}",
                 self.keys()
             )),
         }
@@ -200,7 +217,7 @@ impl Fields {
 
     /// Kind keys present, by name. Values stay out of errors.
     fn keys(&self) -> String {
-        let held: Vec<String> = [&self.prompt, &self.run, &self.commit]
+        let held: Vec<String> = [&self.prompt, &self.run, &self.commit, &self.merge]
             .iter()
             .zip(KEYS)
             .filter(|(value, _)| value.is_some())
@@ -279,7 +296,7 @@ impl<'de> Visitor<'de> for WrittenVisitor {
     type Value = Written;
 
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("a prompt string, or a map with key `prompt`, `run` or `commit`")
+        f.write_str("a prompt string, or a map with key `prompt`, `run`, `commit` or `merge`")
     }
 
     fn visit_str<E: de::Error>(self, text: &str) -> Result<Written, E> {

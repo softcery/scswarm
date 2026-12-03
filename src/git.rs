@@ -277,6 +277,11 @@ impl Git {
         self.probe(&["merge-base", "--is-ancestor", commit, rev])
     }
 
+    /// True when `one` and `other` have a common ancestor.
+    pub fn shares_history(&self, one: &str, other: &str) -> Result<bool> {
+        self.probe(&["merge-base", one, other])
+    }
+
     pub fn branch_delete(&self, branch: &str) -> Result<()> {
         self.run(&["branch", "--delete", "--force", branch])
             .map(drop)
@@ -351,6 +356,19 @@ impl Worktree {
         let subject = format!("Merge {name}");
         self.run(&["merge", "--no-ff", "--no-edit", "-m", &subject, rev])
             .map(drop)
+    }
+
+    /// Merge `rev` into the worktree head and stop short of the commit, conflicted or
+    /// not: the next `commit` closes it with `rev` second parent.
+    pub fn merge_open(&self, rev: &str) -> Result<()> {
+        self.run(&["merge", "--no-ff", "--no-commit", rev])
+            .map(drop)
+    }
+
+    /// True with no change to a tracked path and no untracked file.
+    pub fn clean(&self) -> Result<bool> {
+        self.run(&["status", "--porcelain"])
+            .map(|listing| listing.is_empty())
     }
 
     /// True until a merge is committed or aborted.

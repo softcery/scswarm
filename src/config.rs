@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::error::{Error, Result};
 use crate::git::Git;
-use crate::step::{self, Defaults, Steps};
+use crate::step::{self, Defaults, Step, Steps};
 use crate::yaml;
 
 pub const FILE: &str = "scswarm.yaml";
@@ -130,6 +130,16 @@ impl Written {
             .map(|written| step::settle("merge", written, &self.defaults))
             .transpose()
             .map_err(|what| invalid(&what))?;
+        let opens = merge
+            .iter()
+            .flat_map(|steps| steps.iter())
+            .position(|step| matches!(step, Step::Merge { .. }));
+        if let Some(at) = opens {
+            return Err(invalid(&format!(
+                "field `merge` step {}: a `merge` step belongs to row steps alone: the merge into `to` stands open",
+                at + 1
+            )));
+        }
         Ok(Config {
             image: self.image,
             default_agent: self.default_agent,

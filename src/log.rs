@@ -9,6 +9,7 @@ use crate::transcript::Entry;
 
 const PROMPT: &str = ">";
 const RUN: &str = "$";
+const MERGE: &str = "+";
 const COMMIT: &str = "@";
 const REPLY: &str = "<";
 const STDERR: &str = "2>";
@@ -68,6 +69,7 @@ fn block(name: &str, line: &str) -> String {
     let marked = [
         (PROMPT, &entry.prompt),
         (RUN, &entry.run),
+        (MERGE, &entry.merge),
         (COMMIT, &entry.message),
         (REPLY, &entry.result),
         (REPLY, &entry.stdout),
